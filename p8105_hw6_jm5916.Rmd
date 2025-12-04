@@ -97,10 +97,12 @@ Note that although we expect your model to be reasonable, model building itself 
 ```{r p3_setup, include=FALSE}
 bwt = read_csv("./birthweight.csv") %>% 
   janitor::clean_names() %>% 
+  rename("pnumgsa" = pnumsga, 
+         "sex" = babysex) %>% 
   mutate(
     sex = 
       case_match(
-        babysex, 
+        sex, 
         1 ~ "male", 
         2 ~ "female"),
     sex = as.factor(sex), 
@@ -135,7 +137,59 @@ colSums(is.na(bwt))
 #no missing values were found
 ```
 
-```{r regression_mode}
+I will choose the variables 'sex' ('babysex' in the original dataset), 'fincome', 'gaweeks', 'momage', 'smoken' and 'wtgain' to fit my model. These variables are hypothesized to have the greatest effect on baby birthweight due to previous literature that I have read on child development. Male newborns tend to be larger than female, family income can affect maternal diet and health, a longer gestational period is liekly to lead to a larger more developed newborn, older mothers are more likely to adhere to proper pregnancy routines leading to healthier and larger babies, maternal smoking is associated with low birthweight, and maternal weight changes are likely to be reflected in newborn development.
 
+I chose the following variables based on previous literature that I have read on child development as well as what seemed to be logical to include, this model was created with hypothesization. 
+
+- `bhead`/`blength`: these two variables are directly connected to newborn size so they are most likely related to birthweight. To avoid multicollinearity, I'll only include `bhead`
+- `parity`: sibling order has been known to affect birthweight 
+-`gaweeks`: longer gestational time likely means more time to develop and grow bigger
+- `smoken`: smoking while pregnant can lead to decreased birthweight
+- `wtgain`: maternal weight changes could reflect quality of life during gestation
+- `mheight`: maternal size is known to influence birthweight 
+
+```{r regression_model}
+my_mod = lm(bwt ~ bhead + parity + gaweeks + smoken + wtgain + mheight, data = bwt) 
+
+my_mod %>% 
+  broom::glance()
+
+#plots
+bwt %>%  
+  add_residuals(my_mod) %>% 
+  add_predictions(my_mod) %>% 
+  ggplot(aes(x = pred, y = resid)) +
+  geom_hline(yintercept = 0, color = "red") +
+  geom_point(alpha = 0.25, color = "orange") +
+  labs(title = "Versus Fits",
+       subtitle = "(response is birthweight in grams)",
+       x = "Fitted Values",
+       y = "Residuals") +
+  theme_minimal()
+```
+
+The points appear to be generally randomly scattered around the horizontal line at zero, and there are no obvious patterns. There does seem to be a little bit of clustering at the smaller fitted values, and there are some outliers in this region as well. Overall, there doesn't seem to be much heteroscedasticity and a linear model seems to be appropriate for this data.
+
+```{r comparisons, warnings = FALSE}
+#length at birth and gestational age
+mod_one = lm(bwt ~ blength + gaweeks, data = bwt)
+#head circumference, length, sex, and all interactions
+mod_two = lm(bwt ~ bhead * blength * sex, data = bwt)
+
+cv_df = crossv_mc(bwt, 100) 
+
+cv_df %>%  
+  mutate(
+    my_mod  = map(train, \(df) lm(bwt ~ bhead + parity + gaweeks + smoken + wtgain + mheight, data = df)),
+    mod_one  = map(train, \(df) lm(bwt ~ blength + gaweeks, data = df)),
+    mod_two  = map(train, \(df) lm(bwt ~ bhead * blength * sex, data = df))) %>% 
+  mutate(
+    rmse_my_mod = map2_dbl(my_mod, test, \(mod, df) rmse(model = mod, data = df)),
+    rmse_mod_one = map2_dbl(mod_one, test, \(mod, df) rmse(model = mod, data = df)),
+    rmse_mod_two = map2_dbl(mod_two, test, \(mod, df) rmse(model = mod, data = df))) %>% 
+  summarise(
+    rmse_my_mod = mean(rmse_my_mod),
+    rmse_mod_one = mean(rmse_mod_one),
+    rmse_mod_two = mean(rmse_mod_two))
 ```
 
