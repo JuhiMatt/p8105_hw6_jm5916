@@ -15,43 +15,90 @@ set.seed(1)
 ```
 
 ## Problem 1
+### Import data from web
+```{r import_web_data, message = FALSE}
+library(readr)
+homicides = 
+  read_csv("http://raw.githubusercontent.com/washingtonpost/data-homicides/refs/heads/master/homicide-data.csv")
+```
 
-The Washington Post has gathered data on homicides in 50 large U.S. cities and made the data available through a GitHub repository here. You can read their accompanying article here.
+### Create new variable city_state
+```{r city_state, warning = FALSE}
+city_state_hom = homicides %>% 
+  mutate(city_state = paste(city, state, sep = ", "),
+         resolved = as.numeric(disposition == "Closed by arrest"),
+         victim_age = as.numeric(victim_age),
+         victim_race = fct_relevel(victim_race, "White")) %>% 
+  select(city_state, resolved, victim_age, victim_race, victim_sex)
 
-Create a city_state variable (e.g. “Baltimore, MD”), and a binary variable indicating whether the homicide is solved. Omit cities Dallas, TX; Phoenix, AZ; and Kansas City, MO – these don’t report victim race. Also omit Tulsa, AL – this is a data entry mistake. For this problem, limit your analysis those for whom victim_race is white or black. Be sure that victim_age is numeric.
+#view in console
+```
 
-For the city of Baltimore, MD, use the glm function to fit a logistic regression with resolved vs unresolved as the outcome and victim age, sex and race as predictors. Save the output of glm as an R object; apply the broom::tidy to this object; and obtain the estimate and confidence interval of the adjusted odds ratio for solving homicides comparing male victims to female victims keeping all other variables fixed.
+### Create GLM for Baltimore
+```{r glm, message = FALSE}
+fit_logistic = 
+  city_state_hom %>%  
+  filter(city_state == "Baltimore, MD") %>%
+  glm(resolved ~ victim_age + victim_race + victim_sex, data = ., family = binomial()) 
 
-Now run glm for each of the cities in your dataset, and extract the adjusted odds ratio (and CI) for solving homicides comparing male victims to female victims. Do this within a “tidy” pipeline, making use of purrr::map, list columns, and unnest as necessary to create a dataframe with estimated ORs and CIs for each city.
+fit_logistic %>%  
+  broom::tidy(conf.int = TRUE) %>% #same code as class, added a confidence interval call
+  mutate(OR = exp(estimate),
+         lower = exp(conf.low), 
+         higher = exp(conf.high)) %>% 
+  filter(term == "victim_sexMale") %>% 
+  select(term, log_OR = estimate, OR, lower, higher)
+```
 
-Create a plot that shows the estimated ORs and CIs for each city. Organize cities according to estimated OR, and comment on the plot.
+The adjusted odds ratio for solving homicides comparing male victims to female victims keeping all other variables fixed is 0.42 (95% CI: 0.32, 0.54)
 
+### For all cities 
+```{r all, message=FALSE, warning=FALSE, eval=FALSE}
+city_glm <- city_state_hom %>% 
+  nest(data = -city_state) %>%
+  mutate(
+    models = map(data, ~ glm(resolved ~ victim_age + victim_sex + victim_race, data = ., family = binomial())),
+    tidy = map(models, ~ tidy(., conf.int = TRUE))) %>% 
+  select(city_state, tidy) %>% 
+  unnest(tidy) %>%  
+  mutate(
+    OR = exp(estimate),  
+    lower = exp(conf.low),  
+    higher = exp(conf.high)) %>% 
+  filter(term == "victim_sexMale") %>%  
+  select(city_state, term, log_OR = estimate, OR, lower, higher)
+
+```
+I got stuck at this step so I'll wait for the solutions to come out because problem 1 isn't marked. 
 
 ## Problem 2
+### Import data
 ```{r p2_setup}
 data("weather_df") #dataset is already clean
 ```
 
-```{r bootstrap, message=FALSE}
+### Bootstrap
+```{r bootstrap, message = FALSE, warning = FALSE}
 bootstrap = weather_df %>% 
-  bootstrap(n = 5000, id ="sample") %>% 
+  bootstrap(n = 5000, id ="sample") %>% #I'll give each sample an id that I'll use later to construct my beta ratios
   mutate(
-    models = map(strap, \(df) lm(tmax ~ tmin + prcp, data = df)),
-    betas = map(models, broom::tidy),
-    r_2 = map(models, broom::glance)) %>%  
+    models = map(strap, \(df) lm(tmax ~ tmin + prcp, data = df)), #model
+    betas = map(models, broom::tidy), #to get beta estimates 
+    r_2 = map(models, broom::glance)) %>%  #to get r^2 
   select(sample, betas, r_2) %>% 
   unnest(betas, r_2) %>% 
   filter(term %in% c("tmin", "prcp")) %>% 
   select("sample", "term", "estimate", "r.squared") %>% 
-  spread(key = term, value = estimate) %>% 
-  mutate(ratio = tmin/prcp) %>% 
+  spread(key = term, value = estimate) %>% #makes tmin and prcp columns for the same id row
+  mutate(ratio = tmin/prcp) %>% #ratio calculation
   rename(r_2 = r.squared) %>% 
   relocate(ratio, r_2)
 
-#ratio represents estimated beta_1/estimatedbeta_2 and r_2 is estimated r^2
+#ratio represents estimated beta_1/estimated beta_2 and r_2 is estimated r^2, can see what estimates look like
 head(bootstrap)
 ```
 
+### Distribution plots
 ```{r plots, message=FALSE}
 bootstrap %>% 
   ggplot(aes(x = ratio)) +
@@ -64,7 +111,7 @@ bootstrap %>%
 bootstrap %>% 
   ggplot(aes(x = r_2)) +
   geom_histogram(color = "grey", fill = "darkgreen") +
-  labs(title = "Distribution of estimated r^2 from bootstrapping",
+  labs(title = "Distribution of estimated r squared from bootstrapping",
        x = expression(hat(r)^2), 
        y = "Count") +
   theme_minimal() 
@@ -72,6 +119,7 @@ bootstrap %>%
 
 The distribution of estimated $\beta$ ratios from bootstrapping is unimodal and left skewed, with a peak around -175. The distribution of estimated $r^2$ is also unimodal but more symmetric with a peak around 0.943.
 
+### 95% Confidence intervals
 ```{r confidence_intervals, message=FALSE}
 CI = tibble(
   percentile = c("2.5%", "97.5%"),
@@ -82,24 +130,13 @@ CI = tibble(
 The 95% confidence interval for estimated $r^2$ is (`r round(CI$r_2[1], 3)`, `r round(CI$r_2[2], 3)`). The 95% confidence interval for estimated $\beta_1 / \beta_2$ is (`r round(CI$ratio[1], 2)`, `r round(CI$ratio[2], 2)`).
 
 ## Problem 3
-Load and clean the data for regression analysis (i.e. use appropriate variable names, convert numeric to factor where appropriate, check for the presence of missing data, etc.).
-
-Propose a regression model for birthweight. This model may be based on a hypothesized structure for the factors that underly birthweight, on a data-driven model-building process, or a combination of the two. Describe your modeling process and show a plot of model residuals against fitted values – use add_predictions and add_residuals in making this plot.
-
-Compare your model to two others:
-
-One using length at birth and gestational age as predictors (main effects only)
-One using head circumference, length, sex, and all interactions (including the three-way interaction) between these
-Make this comparison in terms of the cross-validated prediction error; use crossv_mc and functions in purrr as appropriate.
-
-Note that although we expect your model to be reasonable, model building itself is not a main idea of the course and we don’t necessarily expect your model to be “optimal”.
-
-```{r p3_setup, include=FALSE}
+### Import data
+```{r p3_setup}
 bwt = read_csv("./birthweight.csv") %>% 
   janitor::clean_names() %>% 
-  rename("pnumgsa" = pnumsga, 
-         "sex" = babysex) %>% 
-  mutate(
+  rename("pnumgsa" = pnumsga, #incorrect spelling of variable 
+         "sex" = babysex) %>% #babysex is too long
+  mutate( #uncoded and factorized categorical variables
     sex = 
       case_match(
         sex, 
@@ -137,29 +174,31 @@ colSums(is.na(bwt))
 #no missing values were found
 ```
 
-I will choose the variables 'sex' ('babysex' in the original dataset), 'fincome', 'gaweeks', 'momage', 'smoken' and 'wtgain' to fit my model. These variables are hypothesized to have the greatest effect on baby birthweight due to previous literature that I have read on child development. Male newborns tend to be larger than female, family income can affect maternal diet and health, a longer gestational period is liekly to lead to a larger more developed newborn, older mothers are more likely to adhere to proper pregnancy routines leading to healthier and larger babies, maternal smoking is associated with low birthweight, and maternal weight changes are likely to be reflected in newborn development.
-
+### Model making 
 I chose the following variables based on previous literature that I have read on child development as well as what seemed to be logical to include, this model was created with hypothesization. 
 
 - `bhead`/`blength`: these two variables are directly connected to newborn size so they are most likely related to birthweight. To avoid multicollinearity, I'll only include `bhead`
 - `parity`: sibling order has been known to affect birthweight 
--`gaweeks`: longer gestational time likely means more time to develop and grow bigger
+- `gaweeks`: longer gestational time likely means more time to develop and grow bigger
 - `smoken`: smoking while pregnant can lead to decreased birthweight
 - `wtgain`: maternal weight changes could reflect quality of life during gestation
 - `mheight`: maternal size is known to influence birthweight 
 
 ```{r regression_model}
+#my chosen model
 my_mod = lm(bwt ~ bhead + parity + gaweeks + smoken + wtgain + mheight, data = bwt) 
 
+#look at r^2 value to see how many variability it accounts for
 my_mod %>% 
-  broom::glance()
+  broom::glance() %>% 
+  select("r.squared")
 
-#plots
+#create fitted values vs residuals plot
 bwt %>%  
-  add_residuals(my_mod) %>% 
-  add_predictions(my_mod) %>% 
+  add_residuals(my_mod) %>% #find residuals
+  add_predictions(my_mod) %>% #find fitted values
   ggplot(aes(x = pred, y = resid)) +
-  geom_hline(yintercept = 0, color = "red") +
+  geom_hline(yintercept = 0, color = "red") + #add line at 0
   geom_point(alpha = 0.25, color = "orange") +
   labs(title = "Versus Fits",
        subtitle = "(response is birthweight in grams)",
@@ -170,26 +209,42 @@ bwt %>%
 
 The points appear to be generally randomly scattered around the horizontal line at zero, and there are no obvious patterns. There does seem to be a little bit of clustering at the smaller fitted values, and there are some outliers in this region as well. Overall, there doesn't seem to be much heteroscedasticity and a linear model seems to be appropriate for this data.
 
-```{r comparisons, warnings = FALSE}
-#length at birth and gestational age
+### Cross-Validation
+```{r comparisons, warning = FALSE}
+#writing out models first
+#length at birth and gestational age - Model 1
 mod_one = lm(bwt ~ blength + gaweeks, data = bwt)
-#head circumference, length, sex, and all interactions
+#head circumference, length, sex, and all interactions - Model 2
 mod_two = lm(bwt ~ bhead * blength * sex, data = bwt)
 
+#cross-validation
 cv_df = crossv_mc(bwt, 100) 
 
-cv_df %>%  
+cv_df = cv_df %>% 
   mutate(
-    my_mod  = map(train, \(df) lm(bwt ~ bhead + parity + gaweeks + smoken + wtgain + mheight, data = df)),
-    mod_one  = map(train, \(df) lm(bwt ~ blength + gaweeks, data = df)),
-    mod_two  = map(train, \(df) lm(bwt ~ bhead * blength * sex, data = df))) %>% 
-  mutate(
-    rmse_my_mod = map2_dbl(my_mod, test, \(mod, df) rmse(model = mod, data = df)),
-    rmse_mod_one = map2_dbl(mod_one, test, \(mod, df) rmse(model = mod, data = df)),
-    rmse_mod_two = map2_dbl(mod_two, test, \(mod, df) rmse(model = mod, data = df))) %>% 
-  summarise(
-    rmse_my_mod = mean(rmse_my_mod),
-    rmse_mod_one = mean(rmse_mod_one),
-    rmse_mod_two = mean(rmse_mod_two))
+    my_mod = map(train, ~ lm(bwt ~ bhead + parity + gaweeks + smoken + wtgain + mheight, data = .x)),
+    mod_one = map(train, ~ lm(bwt ~ blength + gaweeks, data = .x)),
+    mod_two = map(train, ~ lm(bwt ~ bhead * blength * sex, data = .x))) %>% 
+    mutate(
+    rmse_my_mod = map2_dbl(my_mod, test, ~ rmse(model = .x, data = .y)),
+    rmse_mod_one = map2_dbl(mod_one, test, ~ rmse(model = .x, data = .y)),
+    rmse_mod_two = map2_dbl(mod_two, test, ~ rmse(model = .x, data = .y)))
+
+  
+cv_df %>% 
+  select(starts_with("rmse")) %>% 
+  pivot_longer(
+    everything(),
+    names_to = "model", 
+    values_to = "rmse",
+    names_prefix = "rmse_") %>% 
+  mutate(model = fct_inorder(model)) %>% 
+  ggplot(aes(x = model, y = rmse)) + 
+  geom_violin(fill = "maroon") +
+  labs(title = "Cross-Validation of Models",
+       x = "Model",
+       y = "RMSE") +
+  theme_minimal()
 ```
 
+Model one (the main effects only model) has the highest mean RMSE and is the worst fit for the data of the models. My model is only marginally better, but the model with the lowest RMSE is model two (three-way interaction), which means it is the best fit for the data of the models tested.
