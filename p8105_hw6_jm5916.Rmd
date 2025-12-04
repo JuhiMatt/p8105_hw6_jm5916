@@ -78,7 +78,7 @@ data("weather_df") #dataset is already clean
 ```
 
 ### Bootstrap
-```{r bootstrap, message = FALSE, warning = FALSE}
+```{r bootstrap, message = FALSE, warning = FALSE, results="hide"}
 bootstrap = weather_df %>% 
   bootstrap(n = 5000, id ="sample") %>% #I'll give each sample an id that I'll use later to construct my beta ratios
   mutate(
@@ -94,7 +94,7 @@ bootstrap = weather_df %>%
   rename(r_2 = r.squared) %>% 
   relocate(ratio, r_2)
 
-#ratio represents estimated beta_1/estimated beta_2 and r_2 is estimated r^2, can see what estimates look like
+#ratio represents estimated beta_1/estimated beta_2 and r_2 is estimated r^2, this is to see what estimates look like
 head(bootstrap)
 ```
 
@@ -102,7 +102,7 @@ head(bootstrap)
 ```{r plots, message=FALSE}
 bootstrap %>% 
   ggplot(aes(x = ratio)) +
-  geom_histogram(color = "grey", fill = "darkred") +
+  geom_histogram(color = "#fcedff", fill = "#f1a7c2") +
   labs(title = "Distribution of estimated beta ratios from bootstrapping",
        x = expression(hat(beta)[1] / hat(beta)[2]), 
        y = "Count") +
@@ -110,7 +110,7 @@ bootstrap %>%
 
 bootstrap %>% 
   ggplot(aes(x = r_2)) +
-  geom_histogram(color = "grey", fill = "darkgreen") +
+  geom_histogram(color = "grey", fill = "#288347") +
   labs(title = "Distribution of estimated r squared from bootstrapping",
        x = expression(hat(r)^2), 
        y = "Count") +
@@ -244,7 +244,9 @@ cv_df %>%
   labs(title = "Cross-Validation of Models",
        x = "Model",
        y = "RMSE") +
-  theme_minimal()
+  theme_minimal() +
+  scale_y_continuous(limits = c(260, 400),
+                     breaks = seq(260, 400, by = 30))
 ```
 
-Model one (the main effects only model) has the highest mean RMSE and is the worst fit for the data of the models. My model is only marginally better, but the model with the lowest RMSE is model two (three-way interaction), which means it is the best fit for the data of the models tested.
+Model one (the main effects only model) and my model have the highest RMSE's and thus don't have the best fit for this data. The model with the lowest RMSE is model two (three-way interaction), which means it is the best fit for the data of the models tested.
